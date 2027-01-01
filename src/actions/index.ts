@@ -9,6 +9,7 @@ import { getAccount, upsertAccountByEmail, insertRepo, insertConfigForRepo, getR
 import { createGithubClient, GithubApiError } from "@/lib/github/client";
 import { encryptToken, decryptToken, signSession, newSessionPayload, SESSION_COOKIE } from "@/lib/security/session";
 import { consumeRate } from "@/lib/security/ratelimit";
+import { drainScanNow, DRAIN_BUDGET_MS } from "@/lib/scan/drain";
 import { getSession } from "@/lib/security/auth";
 
 /**
@@ -95,6 +96,8 @@ export async function addRepo(input: z.input<typeof AddRepoInput>): Promise<Acti
   }
 
   const now = Date.now();
+  let initialScanId: string | null = null;
+  let newRepoId: string | null = null;
   try {
     const repo = await insertRepo({
       ownerAccountId: accountId,
@@ -103,8 +106,10 @@ export async function addRepo(input: z.input<typeof AddRepoInput>): Promise<Acti
       defaultBranch,
       now,
     });
+    newRepoId = repo.id;
     await insertConfigForRepo(repo.id);
-    await insertScan({ repoId: repo.id, now, status: "queued" });
+    const scan = await insertScan({ repoId: repo.id, now, status: "queued" });
+    initialScanId = scan.id;
   } catch (e) {
     // UNIQUE(owner_account_id, gh_owner, gh_name) — friendly duplicate error.
     // Drizzle wraps driver errors, so check the cause chain too.
@@ -114,7 +119,19 @@ export async function addRepo(input: z.input<typeof AddRepoInput>): Promise<Acti
     }
     throw e;
   }
+
+  // Drain the initial scan synchronously (55s budget, page maxDuration=60):
+  // serverless has no background worker, so an enqueue alone would sit until
+  // the heartbeat. Deadline-aware — partial results persist on budget hit.
+  if (initialScanId) {
+    try {
+      await drainScanNow(initialScanId, DRAIN_BUDGET_MS);
+    } catch {
+      // stay queued — the scan heartbeat drains it within 2 minutes
+    }
+  }
   revalidatePath("/dashboard");
+  if (newRepoId) revalidatePath(`/dashboard/repos/${newRepoId}`);
   return { ok: true };
 }
 
@@ -146,9 +163,26 @@ export async function startScan(input: z.input<typeof RepoIdInput>): Promise<Act
   }
 
   const scan = await insertScan({ repoId: repo.id, now: Date.now(), status: "queued" });
+
+  // Responsive "Scan now": drain synchronously in this request with a 55s
+  // budget so small repos complete immediately and the UI shows results when
+  // the action returns. Deadline-aware: on budget hit the scan persists
+  // partial state; the scan-heartbeat workflow remains the safety net.
+  let outcome: Awaited<ReturnType<typeof drainScanNow>> | null = null;
+  try {
+    outcome = await drainScanNow(scan.id, DRAIN_BUDGET_MS);
+  } catch {
+    // leave queued — heartbeat drains within 2 minutes
+    outcome = null;
+  }
+
   revalidatePath("/dashboard");
   revalidatePath(`/dashboard/repos/${repo.id}`);
-  return { ok: true, scanId: scan.id };
+  return {
+    ok: true,
+    scanId: scan.id,
+    ...(outcome ? { status: outcome.status, driftsCount: outcome.driftsCount, prsOpened: outcome.prsOpened } : { status: "queued" }),
+  };
 }
 
 const DriftIdInput = z.object({ driftId: z.string().min(10).max(64) });
