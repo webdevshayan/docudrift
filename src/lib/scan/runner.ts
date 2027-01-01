@@ -13,6 +13,7 @@ import {
   getScanById,
   getScanWithRepo,
   updateScan,
+  claimScanForRun,
   insertDrifts,
   getConfigForRepo,
   listDriftsForScan,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/db/repo";
 import { decryptToken } from "@/lib/security/session";
 import { stripSecrets } from "@/lib/security/secrets";
+import { sanitizeFixForDocs } from "@/lib/pr/sanitize";
 import type { Repo } from "@/lib/db/schema";
 
 /**
@@ -81,7 +83,20 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
   const scan = await getScanById(scanId);
   if (!scan) throw new Error("scan not found");
 
-  await updateScan(scanId, { status: "running", startedAt: scan.startedAt });
+  // Atomic queued→running claim: a loser (concurrent drain of the same repo)
+  // exits WITHOUT touching the row — the winner owns the status from here on.
+  const claimed = await claimScanForRun(scanId);
+  if (!claimed) {
+    return {
+      scanId,
+      status: "failed",
+      symbolsCount: 0,
+      claimsCount: 0,
+      driftsCount: 0,
+      prsOpened: 0,
+      stats: { skippedInFlight: true, durationMs: now() - startedAt },
+    };
+  }
 
   try {
     const collector = new ExtractCollector(deadline, now);
@@ -134,7 +149,10 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
 
     // Persist drifts; threshold split per docs/diff-logic.md §4 — drifts below
     // threshold stay status='open' and surface as "below threshold" on the
-    // dashboard; PRs are created only from >= threshold.
+    // dashboard; PRs are created only from >= threshold. proposedFix is
+    // sanitized for doc-file commit (docs/security.md §5.2): HTML/handlers/
+    // schemes/secret battery — these rows are exactly what the PR engine
+    // writes into user files.
     const cfg = await getConfigForRepo(repo.id);
     const threshold = cfg?.threshold ?? 0.7;
     const below = diff.drifts.filter((d) => d.confidence < threshold);
@@ -149,7 +167,7 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
         claim: stripSecrets(d.doc_claim).slice(0, 500),
         codeReality: stripSecrets(d.code_reality).slice(0, 500),
         confidence: d.confidence,
-        proposedFix: stripSecrets(d.proposed_fix).slice(0, 4000),
+        proposedFix: sanitizeFixForDocs(d.proposed_fix),
         prUrl: null,
         prNumber: null,
         status: "open",

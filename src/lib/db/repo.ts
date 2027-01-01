@@ -1,6 +1,6 @@
 import "server-only";
 import { and, desc, eq } from "drizzle-orm";
-import { getDb } from "./client";
+import { getDb, getClient } from "./client";
 import { accounts, configs, drifts, repos, scans, type Account, type Config, type Drift, type Repo, type Scan } from "./schema";
 import { ulid } from "ulid";
 
@@ -219,6 +219,30 @@ export async function getRunningScanForRepo(repoId: string): Promise<Scan | null
     .where(and(eq(scans.repoId, repoId), eq(scans.status, "running")))
     .limit(1);
   return rows[0] ?? null;
+}
+
+/**
+ * Atomically claim a queued scan for execution (docs/security.md §6 in-flight
+ * guard). One statement closes the TOCTOU window between "check for a running
+ * scan" and "mark running": the UPDATE only lands when the scan is still
+ * queued AND no other scan of the same repo is running, so two concurrent
+ * drainers (user "Scan now" + heartbeat pulse) can never both run the same
+ * repo. Raw SQL on the libsql client — Drizzle has no RETURNING-upsert here.
+ */
+export async function claimScanForRun(scanId: string): Promise<boolean> {
+  const client = getClient();
+  const res = await client.execute({
+    sql: `UPDATE scans SET status = 'running'
+          WHERE id = ? AND status = 'queued'
+            AND NOT EXISTS (
+              SELECT 1 FROM scans other
+              WHERE other.repo_id = (SELECT repo_id FROM scans self WHERE self.id = ?)
+                AND other.status = 'running' AND other.id != ?
+            )
+          RETURNING id`,
+    args: [scanId, scanId, scanId],
+  });
+  return res.rows.length > 0;
 }
 
 export async function updateScan(scanId: string, patch: Partial<Omit<Scan, "id">>): Promise<void> {
