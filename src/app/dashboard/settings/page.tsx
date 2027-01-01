@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import type { Metadata } from "next";
 import { getSession } from "@/lib/security/auth";
 import { ensureDb, getClient } from "@/lib/db/client";
 import { getAccount } from "@/lib/db/repo";
@@ -7,6 +8,10 @@ import { peekRate } from "@/lib/security/ratelimit";
 import PatRotationForm from "@/components/PatRotationForm";
 
 export const dynamic = "force-dynamic";
+
+
+// Auth-gated surface — never indexed (docs/perf-seo-review.md §SEO).
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 /** /dashboard/settings (docs/api.md §1): account info, token rotation, quotas. */
 export default async function SettingsPage() {

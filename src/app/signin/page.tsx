@@ -1,9 +1,16 @@
 import { redirect } from "next/navigation";
+import type { Metadata } from "next";
 import { getSession } from "@/lib/security/auth";
 import SignInForm from "@/components/SignInForm";
 
 /** /signin (docs/api.md §1): RSC shell + the one client form. */
 export const dynamic = "force-dynamic";
+
+// Private-beta gate — not an indexable surface (docs/perf-seo-review.md §SEO).
+export const metadata: Metadata = {
+  title: "Sign in — DocuDrift",
+  robots: { index: false, follow: false },
+};
 
 export default async function SignInPage() {
   const session = await getSession();

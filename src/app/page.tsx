@@ -1,4 +1,29 @@
 import Link from "next/link";
+import type { Metadata } from "next";
+import { SITE_URL } from "@/lib/site";
+
+/** Landing metadata (docs/perf-seo-review.md §SEO): the only indexable page —
+ * full title/description/canonical/og/twitter set, absolute canonical URL. */
+export const metadata: Metadata = {
+  title: "DocuDrift — docs that drift get fixed",
+  description:
+    "DocuDrift scans your documentation against your actual code, finds drift, and opens PRs that fix it. Never auto-merged.",
+  alternates: { canonical: `${SITE_URL}/` },
+  openGraph: {
+    type: "website",
+    url: `${SITE_URL}/`,
+    siteName: "DocuDrift",
+    title: "DocuDrift — docs that drift get fixed",
+    description:
+      "Scans docs against code, finds drift, opens PRs that fix it. High-confidence only, never auto-merged.",
+  },
+  twitter: {
+    card: "summary",
+    title: "DocuDrift — docs that drift get fixed",
+    description:
+      "Scans docs against code, finds drift, opens PRs that fix it. High-confidence only, never auto-merged.",
+  },
+};
 
 /** Landing (docs/api.md §1): static RSC, pitch + one CTA to /signin. */
 export default function LandingPage() {

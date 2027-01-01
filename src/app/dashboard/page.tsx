@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/security/auth";
 import { ensureDb } from "@/lib/db/client";
@@ -11,6 +12,10 @@ import LiveRefresh from "@/components/LiveRefresh";
 export const maxDuration = 60;
 
 export const dynamic = "force-dynamic";
+
+
+// Auth-gated surface — never indexed (docs/perf-seo-review.md §SEO).
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 function statusBadge(status: string | null): { label: string; cls: string } {
   switch (status) {

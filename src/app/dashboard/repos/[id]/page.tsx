@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/security/auth";
 import { ensureDb } from "@/lib/db/client";
@@ -10,6 +11,10 @@ import { DismissDriftButton, ThresholdForm } from "@/components/DriftControls";
 export const dynamic = "force-dynamic";
 // startScan drains synchronously in this segment (55s budget).
 export const maxDuration = 60;
+
+
+// Auth-gated surface — never indexed (docs/perf-seo-review.md §SEO).
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 /**
  * /dashboard/repos/{id} (docs/api.md §1): scan history + drifts table +
