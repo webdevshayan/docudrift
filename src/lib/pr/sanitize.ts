@@ -88,3 +88,30 @@ export function allowOwnerMentions(text: string, owner: string): string {
   const escaped = owner.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return text.replace(new RegExp(`\\(at\\)(${escaped})(?![\\w-])`, "gi"), "@$1");
 }
+
+/**
+ * Sanitize a proposed fix that will be COMMITTED INTO a doc file
+ * (docs/security.md §5.2 "proposed fixes"): strip executable HTML and
+ * on* handlers, block script/data link schemes, run the secret battery as the
+ * final pass, cap at the fix length. Deliberately does NOT rewrite @mentions —
+ * file content is not a notification surface, and mangling "@" in user docs
+ * would corrupt legitimate text (mention neutralization is a PR-body concern,
+ * handled by sanitizeMarkdown + allowOwnerMentions there).
+ */
+export function sanitizeFixForDocs(input: string): string {
+  let out = input;
+
+  // Raw HTML — strip executable element bodies first, then remaining tags.
+  out = out.replace(/<\s*(script|style|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "");
+  out = out.replace(/<\/?\s*(script|img|iframe|svg|object|embed|form|style|link|video|audio)\b[^>]*>/gi, "");
+  out = out.replace(/<[^>]*\son\w+\s*=[^>]*>/gi, "");
+  out = out.replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+
+  // Link schemes in committed content.
+  out = out.replace(/\b(?:javascript|data|vbscript|file)\s*:[^\s"')>]+/gi, "blocked");
+
+  // Secret battery as the final pass (defense in depth against model echo).
+  out = stripSecrets(out);
+
+  return out.slice(0, MAX_FIX_LENGTH);
+}
