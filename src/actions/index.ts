@@ -5,9 +5,10 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { ensureDb, getClient } from "@/lib/db/client";
-import { getAccount, upsertAccountByEmail, insertRepo, insertConfigForRepo, getRepoForOwner, getRunningScanForRepo, insertScan, dismissDriftForOwner, setThresholdForOwner } from "@/lib/db/repo";
+import { getAccount, getAccountByEmail, upsertAccountByEmail, insertRepo, insertConfigForRepo, getRepoForOwner, getRunningScanForRepo, insertScan, dismissDriftForOwner, setThresholdForOwner } from "@/lib/db/repo";
 import { createGithubClient, GithubApiError } from "@/lib/github/client";
 import { encryptToken, decryptToken, signSession, newSessionPayload, SESSION_COOKIE } from "@/lib/security/session";
+import { identityMatches } from "@/lib/security/identity";
 import { consumeRate } from "@/lib/security/ratelimit";
 import { drainScanNow, DRAIN_BUDGET_MS } from "@/lib/scan/drain";
 import { getSession } from "@/lib/security/auth";
@@ -43,6 +44,21 @@ export async function signin(input: z.input<typeof SignInInput>): Promise<Action
       return { ok: false, error: "token_insufficient", message: "GitHub rejected this token. Use a fine-grained PAT with Contents and Pull requests read/write." };
     }
     return { ok: false, error: "internal", message: "Could not reach GitHub." };
+  }
+
+  // Email is user-supplied and NOT verified in beta — it must never act alone
+  // as an identity. Identity = (email, GitHub login) pair: an existing email
+  // can only be signed into with a PAT of the SAME GitHub login, so an
+  // attacker presenting their own PAT under a victim's email cannot inherit
+  // the victim's account (repos, stored PAT, scans). GitHub identity is
+  // proven by the token itself (GET /user); email binding is first-come.
+  const existing = await getAccountByEmail(parsed.data.email);
+  if (!identityMatches(existing, ghLogin)) {
+    return {
+      ok: false,
+      error: "email_taken",
+      message: "This email is already linked to a different GitHub account. Sign in with that account's PAT or use another email.",
+    };
   }
 
   const account = await upsertAccountByEmail({
@@ -235,6 +251,20 @@ export async function rotatePat(input: z.input<typeof PatInput>): Promise<Action
   } catch {
     return { ok: false, error: "token_insufficient", message: "GitHub rejected this token." };
   }
+
+  // Identity binding (docs/security.md §2): the rotated PAT must belong to the
+  // same GitHub login the account was created with — rotation changes the
+  // credential, never the identity. Swapping in another account's token here
+  // would silently move this account's repos onto someone else's credentials.
+  const account = await getAccountByEmail(session.email);
+  if (!identityMatches(account, ghLogin)) {
+    return {
+      ok: false,
+      error: "token_identity_mismatch",
+      message: "That PAT belongs to a different GitHub account. Rotate with a token issued to the same login.",
+    };
+  }
+
   await upsertAccountByEmail({
     email: session.email,
     ghLogin,
