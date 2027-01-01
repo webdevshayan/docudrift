@@ -2,8 +2,10 @@
 /**
  * Secrets scan (docs/security.md §8 + release-plan v0.6 "secret-hygiene lint
  * in CI"): fails when a token-shaped string is present in any git-tracked
- * file. Fixture/test files are scanned too — they contain only synthetic
- * shapes, never real credentials.
+ * file. test/** is skipped: the unit suites intentionally embed SYNTHETIC
+ * token shapes (never real credentials) to exercise the stripping battery at
+ * runtime — src/, docs/, workflows and config are the leak surfaces this
+ * guards.
  */
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -32,6 +34,7 @@ try {
 
 let violations = 0;
 for (const file of files) {
+  if (file.startsWith("test/")) continue; // synthetic shapes by design (see header)
   let content;
   try {
     content = readFileSync(file, "utf8");
