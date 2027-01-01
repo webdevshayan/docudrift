@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Build artifacts
+.next/
+out/
+dist/
+build/
+.vercel/
+
+# Env and secrets — never commit
+.env
+.env.*
+!.env.example
+.secrets/
+*.pem
+*.key
+
+# Local data (file: libsql dev DB)
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Scan scratch space
+/tmp/
+.scan-cache/
+
+# Logs and OS noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Coverage
+coverage/
+.nyc_output/
+
+# Drizzle build outputs
+drizzle/meta/
