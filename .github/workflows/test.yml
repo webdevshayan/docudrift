@@ -1,0 +1,38 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: file:/tmp/docudrift-ci.db
+      SESSION_SECRET: ci-session-secret-ci-session-secret-32
+      CRON_SECRET: ci-cron-secret-not-a-real-secret
+      WEBHOOK_SECRET: ci-webhook-secret-not-a-real-secret
+      OPENROUTER_API_KEY: "" # tests run fully offline against fixtures/mocks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Secrets scan
+        run: npm run scan:secrets
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+      - name: Tests
+        run: npm test

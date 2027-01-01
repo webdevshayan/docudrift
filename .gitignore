@@ -44,3 +44,8 @@ coverage/
 
 # Drizzle build outputs
 drizzle/meta/
+
+# TypeScript incremental build info
+tsWithconfig*
+tsconfig.tsbuildinfo
+*.tsbuildinfo
