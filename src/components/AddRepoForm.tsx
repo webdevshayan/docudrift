@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { addRepo, startScan } from "@/actions";
 
 /** Dashboard "Add repo" + scan trigger (docs/api.md §1 /dashboard). */
@@ -9,6 +10,7 @@ export function AddRepoForm() {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -19,6 +21,9 @@ export function AddRepoForm() {
       else {
         setOwner("");
         setName("");
+        // The action drains the initial scan synchronously — refresh so the
+        // new row shows the finished scan instead of a stale "queued".
+        router.refresh();
       }
     });
   }
@@ -66,6 +71,7 @@ export function AddRepoForm() {
 export function StartScanButton({ repoId }: { repoId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
 
   return (
     <span className="inline-flex items-center gap-2">
@@ -76,12 +82,15 @@ export function StartScanButton({ repoId }: { repoId: string }) {
           startTransition(async () => {
             const res = await startScan({ repoId });
             if (!res.ok && "error" in res) setError(res.message);
+            // The action drains synchronously (55s budget) — refresh so the
+            // row shows the finished scan and drift count immediately.
+            router.refresh();
           });
         }}
         disabled={pending}
         className="rounded-lg border border-zinc-600 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-fuchsia-500 hover:text-white disabled:opacity-50"
       >
-        {pending ? "Starting…" : "Scan now"}
+        {pending ? "Scanning…" : "Scan now"}
       </button>
       {error && <span className="text-xs text-red-300">{error}</span>}
     </span>

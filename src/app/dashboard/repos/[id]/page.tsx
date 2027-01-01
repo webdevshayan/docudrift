@@ -8,6 +8,8 @@ import { getConfigForRepo } from "@/lib/db/repo";
 import { DismissDriftButton, ThresholdForm } from "@/components/DriftControls";
 
 export const dynamic = "force-dynamic";
+// startScan drains synchronously in this segment (55s budget).
+export const maxDuration = 60;
 
 /**
  * /dashboard/repos/{id} (docs/api.md §1): scan history + drifts table +

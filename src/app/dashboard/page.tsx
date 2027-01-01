@@ -4,6 +4,11 @@ import { getSession } from "@/lib/security/auth";
 import { ensureDb } from "@/lib/db/client";
 import { listReposForOwner } from "@/lib/db/repo";
 import { AddRepoForm, StartScanButton } from "@/components/AddRepoForm";
+import LiveRefresh from "@/components/LiveRefresh";
+
+// "Scan now" drains synchronously (55s budget) inside server actions on this
+// segment — allow up to the Vercel function cap.
+export const maxDuration = 60;
 
 export const dynamic = "force-dynamic";
 
@@ -28,9 +33,13 @@ export default async function DashboardPage() {
   if (!session) redirect("/signin");
   await ensureDb();
   const repos = await listReposForOwner(session.accountId);
+  const hasInFlight = repos.some(
+    (r) => r.lastScan?.status === "queued" || r.lastScan?.status === "running",
+  );
 
   return (
     <main className="mx-auto min-h-screen max-w-4xl px-6 py-12">
+      {hasInFlight && <LiveRefresh />}
       <header className="mb-10 flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Your repositories</h1>
         <nav className="flex gap-4 text-sm">
