@@ -1,0 +1,300 @@
+import "server-only";
+import { and, desc, eq } from "drizzle-orm";
+import { getDb } from "./client";
+import { accounts, configs, drifts, repos, scans, type Account, type Config, type Drift, type Repo, type Scan } from "./schema";
+import { ulid } from "ulid";
+
+/**
+ * Typed data access, owner-scoped from the SESSION (docs/security.md §7).
+ * Every query takes accountId from the caller's session — never from a
+ * request parameter. scans/drifts are fetched through joins to repos so their
+ * owner scope is inherited by construction.
+ */
+
+export async function getAccount(accountId: string): Promise<Account | null> {
+  const db = getDb();
+  const rows = await db.select().from(accounts).where(eq(accounts.id, accountId)).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function getAccountByEmail(email: string): Promise<Account | null> {
+  const db = getDb();
+  const rows = await db.select().from(accounts).where(eq(accounts.email, email)).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function upsertAccountByEmail(input: { email: string; ghLogin: string; ghTokenEncrypted: string | null; now: number }): Promise<Account> {
+  const db = getDb();
+  const existing = await getAccountByEmail(input.email);
+  if (existing) {
+    await db
+      .update(accounts)
+      .set({ ghLogin: input.ghLogin, ghTokenEncrypted: input.ghTokenEncrypted })
+      .where(eq(accounts.id, existing.id));
+    return { ...existing, ghLogin: input.ghLogin, ghTokenEncrypted: input.ghTokenEncrypted };
+  }
+  const row: Account = {
+    id: ulid(),
+    email: input.email,
+    ghLogin: input.ghLogin,
+    ghTokenEncrypted: input.ghTokenEncrypted,
+    createdAt: input.now,
+  };
+  await db.insert(accounts).values(row);
+  return row;
+}
+
+// ---- repos ---------------------------------------------------------------
+
+export type RepoWithStats = Repo & { lastScan: Scan | null; openDrifts: number };
+
+export async function listReposForOwner(accountId: string): Promise<RepoWithStats[]> {
+  const db = getDb();
+  const rows = await db.select().from(repos).where(eq(repos.ownerAccountId, accountId)).orderBy(desc(repos.installedAt));
+  const out: RepoWithStats[] = [];
+  for (const repo of rows) {
+    const scanRows = await db
+      .select()
+      .from(scans)
+      .where(eq(scans.repoId, repo.id))
+      .orderBy(desc(scans.startedAt))
+      .limit(1);
+    const driftRows = await db
+      .select({ scanId: drifts.scanId, status: drifts.status, id: drifts.id })
+      .from(drifts)
+      .innerJoin(scans, eq(drifts.scanId, scans.id))
+      .where(and(eq(scans.repoId, repo.id), eq(drifts.status, "open")));
+    out.push({ ...repo, lastScan: scanRows[0] ?? null, openDrifts: driftRows.length });
+  }
+  return out;
+}
+
+/** Owner-scoped repo fetch — foreign ids return null (404 upstream). */
+export async function getRepoForOwner(accountId: string, repoId: string): Promise<Repo | null> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(repos)
+    .where(and(eq(repos.id, repoId), eq(repos.ownerAccountId, accountId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function getRepoByFullName(owner: string, name: string): Promise<Repo | null> {
+  const db = getDb();
+  const rows = await db.select().from(repos).where(and(eq(repos.ghOwner, owner), eq(repos.ghName, name))).limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * Machine-path repo fetch — for cron/webhook/API callers whose repo id came
+ * from an authenticated job or webhook payload, not from client parameters
+ * (docs/security.md §7). UI callers must use getRepoForOwner.
+ */
+export async function getRepoByIdForMachine(repoId: string): Promise<Repo | null> {
+  const db = getDb();
+  const rows = await db.select().from(repos).where(eq(repos.id, repoId)).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function insertRepo(input: { ownerAccountId: string; ghOwner: string; ghName: string; defaultBranch: string; now: number }): Promise<Repo> {
+  const db = getDb();
+  const row: Repo = {
+    id: ulid(),
+    ownerAccountId: input.ownerAccountId,
+    ghOwner: input.ghOwner,
+    ghName: input.ghName,
+    defaultBranch: input.defaultBranch,
+    installedAt: input.now,
+    plan: "free",
+    status: "active",
+  };
+  await db.insert(repos).values(row);
+  return row;
+}
+
+export async function insertConfigForRepo(repoId: string): Promise<Config> {
+  const db = getDb();
+  const row: Config = { id: ulid(), repoId, webhookSecretEncrypted: null, installId: null, threshold: 0.7 };
+  await db.insert(configs).values(row);
+  return row;
+}
+
+export async function getConfigForRepo(repoId: string): Promise<Config | null> {
+  const db = getDb();
+  const rows = await db.select().from(configs).where(eq(configs.repoId, repoId)).limit(1);
+  return rows[0] ?? null;
+}
+
+/** Owner-scoped threshold update (docs/api.md setThreshold). */
+export async function setThresholdForOwner(accountId: string, repoId: string, threshold: number): Promise<boolean> {
+  const repo = await getRepoForOwner(accountId, repoId);
+  if (!repo) return false;
+  const db = getDb();
+  const existing = await getConfigForRepo(repoId);
+  if (existing) {
+    await db.update(configs).set({ threshold }).where(eq(configs.id, existing.id));
+  } else {
+    await db.insert(configs).values({ id: ulid(), repoId, threshold, webhookSecretEncrypted: null, installId: null });
+  }
+  return true;
+}
+
+export async function setRepoStatusDisabled(repoId: string): Promise<void> {
+  const db = getDb();
+  await db.update(repos).set({ status: "disabled" }).where(eq(repos.id, repoId));
+}
+
+/** App-mode plumbing (docs/architecture.md §6.3): install_id != null ⇒ App. */
+export async function setInstallId(repoId: string, installId: string): Promise<void> {
+  const db = getDb();
+  const existing = await getConfigForRepo(repoId);
+  if (existing) {
+    await db.update(configs).set({ installId }).where(eq(configs.id, existing.id));
+  } else {
+    await db.insert(configs).values({ id: ulid(), repoId, installId, webhookSecretEncrypted: null, threshold: 0.7 });
+  }
+}
+
+// ---- scans ---------------------------------------------------------------
+
+export async function listScansForOwner(accountId: string, repoId: string, limit = 25): Promise<Scan[]> {
+  const repo = await getRepoForOwner(accountId, repoId);
+  if (!repo) return [];
+  const db = getDb();
+  return db.select().from(scans).where(eq(scans.repoId, repoId)).orderBy(desc(scans.startedAt)).limit(limit);
+}
+
+export async function getScanForOwner(accountId: string, repoId: string, scanId: string): Promise<Scan | null> {
+  const repo = await getRepoForOwner(accountId, repoId);
+  if (!repo) return null;
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(scans)
+    .where(and(eq(scans.id, scanId), eq(scans.repoId, repoId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function insertScan(input: { repoId: string; now: number; status?: Scan["status"] }): Promise<Scan> {
+  const db = getDb();
+  const row: Scan = {
+    id: ulid(),
+    repoId: input.repoId,
+    startedAt: input.now,
+    finishedAt: null,
+    status: input.status ?? "queued",
+    symbolsCount: 0,
+    claimsCount: 0,
+    statsJson: "{}",
+  };
+  await db.insert(scans).values(row);
+  return row;
+}
+
+export async function getScanById(scanId: string): Promise<Scan | null> {
+  const db = getDb();
+  const rows = await db.select().from(scans).where(eq(scans.id, scanId)).limit(1);
+  return rows[0] ?? null;
+}
+
+/** Machine-path scan fetch (job payload / webhook), joined to repo. */
+export async function getScanWithRepo(scanId: string): Promise<{ scan: Scan; repo: Repo } | null> {
+  const db = getDb();
+  const rows = await db
+    .select({ scan: scans, repo: repos })
+    .from(scans)
+    .innerJoin(repos, eq(scans.repoId, repos.id))
+    .where(eq(scans.id, scanId))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function getRunningScanForRepo(repoId: string): Promise<Scan | null> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(scans)
+    .where(and(eq(scans.repoId, repoId), eq(scans.status, "running")))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function updateScan(scanId: string, patch: Partial<Omit<Scan, "id">>): Promise<void> {
+  const db = getDb();
+  await db.update(scans).set(patch).where(eq(scans.id, scanId));
+}
+
+/** Sweeper input (docs/architecture.md §5.2): running > 5min ⇒ failed. */
+export async function reapStaleScans(now: number, maxAgeMs = 5 * 60 * 1000): Promise<string[]> {
+  const db = getDb();
+  const stale = await db.select().from(scans).where(eq(scans.status, "running"));
+  const reaped: string[] = [];
+  for (const s of stale) {
+    if (now - s.startedAt > maxAgeMs) {
+      await db
+        .update(scans)
+        .set({ status: "failed", finishedAt: now, statsJson: JSON.stringify({ ...(safeParseStats(s.statsJson)), reaped: true }) })
+        .where(eq(scans.id, s.id));
+      reaped.push(s.id);
+    }
+  }
+  return reaped;
+}
+
+// ---- drifts ---------------------------------------------------------------
+
+export async function listDriftsForScan(scanId: string): Promise<Drift[]> {
+  const db = getDb();
+  return db.select().from(drifts).where(eq(drifts.scanId, scanId)).orderBy(desc(drifts.confidence));
+}
+
+/** Owner-scoped drift fetch via scan→repo join (docs/security.md §7). */
+export async function listDriftsForOwner(accountId: string, repoId: string, scanId: string): Promise<Drift[]> {
+  const scan = await getScanForOwner(accountId, repoId, scanId);
+  if (!scan) return [];
+  return listDriftsForScan(scanId);
+}
+
+export async function getDriftForOwner(accountId: string, driftId: string): Promise<Drift | null> {
+  const db = getDb();
+  const rows = await db
+    .select({ drift: drifts })
+    .from(drifts)
+    .innerJoin(scans, eq(drifts.scanId, scans.id))
+    .innerJoin(repos, eq(scans.repoId, repos.id))
+    .where(and(eq(drifts.id, driftId), eq(repos.ownerAccountId, accountId)))
+    .limit(1);
+  return rows[0]?.drift ?? null;
+}
+
+export async function insertDrifts(rows: Array<Omit<Drift, "id">>): Promise<void> {
+  if (rows.length === 0) return;
+  const db = getDb();
+  await db.insert(drifts).values(rows.map((r) => ({ ...r, id: ulid() })));
+}
+
+export async function updateDrift(driftId: string, patch: Partial<Omit<Drift, "id">>): Promise<void> {
+  const db = getDb();
+  await db.update(drifts).set(patch).where(eq(drifts.id, driftId));
+}
+
+/** Dismiss (docs/api.md dismissDrift) — ownership via scan→repo join. */
+export async function dismissDriftForOwner(accountId: string, driftId: string): Promise<boolean> {
+  const drift = await getDriftForOwner(accountId, driftId);
+  if (!drift) return false;
+  await updateDrift(driftId, { status: "dismissed" });
+  return true;
+}
+
+// ---- helpers ---------------------------------------------------------------
+
+export function safeParseStats(json: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(json);
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
