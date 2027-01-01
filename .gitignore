@@ -49,3 +49,5 @@ drizzle/meta/
 tsWithconfig*
 tsconfig.tsbuildinfo
 *.tsbuildinfo
+.vercel
+.env*
