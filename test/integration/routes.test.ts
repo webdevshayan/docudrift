@@ -137,14 +137,14 @@ describe("POST /api/scan/run (docs/api.md §3)", () => {
     expect(body.error).toBe("unauthorized");
   });
 
-  it("invalid body ⇒ invalid_input envelope", async () => {
+  it("non-JSON body ⇒ invalid_input envelope (unknown-field JSON is drain mode)", async () => {
     const { initTestDb } = await import("../helpers/db");
     await initTestDb("routes-scanrun2");
     const { POST } = await import("@/app/api/scan/run/route");
     const req = new NextRequest("http://localhost/api/scan/run", {
       method: "POST",
       headers: { authorization: "Bearer routes-test-cron-secret-value" },
-      body: JSON.stringify({ nope: 1 }),
+      body: "not json at all",
     });
     const res = await POST(req);
     expect(res.status).toBe(400);
