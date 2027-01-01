@@ -1,0 +1,40 @@
+name: scan-heartbeat
+
+on:
+  schedule:
+    # Scan drain pulse every 2 minutes. Vercel Hobby crons cap at 1/day, so
+    # /api/cron/tick only does daily maintenance — this workflow is the real
+    # drainer for queued scans (serverless has no background worker; the
+    # "Scan now" action drains synchronously, the heartbeat is the safety net).
+    - cron: "*/2 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: scan-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: POST /api/scan/run (drain queued scans)
+        run: |
+          APP_URL="${APP_URL:-https://docudrift.vercel.app}"
+          HTTP_CODE=$(curl -s -o /tmp/pulse.json -w "%{http_code}" -X POST \
+            "$APP_URL/api/scan/run" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "Content-Type: application/json" \
+            -d '{}' \
+            --max-time 55 || echo "000")
+          cat /tmp/pulse.json 2>/dev/null || true
+          echo "heartbeat http_code=$HTTP_CODE"
+          # 200 (drained, or nothing queued) and 503 (db blip; retried next
+          # pulse) are both fine.
+          if [ "$HTTP_CODE" != "200" ] && [ "$HTTP_CODE" != "503" ]; then
+            echo "::error::scan heartbeat failed with $HTTP_CODE"
+            exit 1
+          fi
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
