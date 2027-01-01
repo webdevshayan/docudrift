@@ -35,6 +35,12 @@ export type ScanDeps = {
   llm?: DiffDeps["llmConfig"];
   /** Skip PR engine (extraction/diff-only dry runs, tests). */
   skipPrs?: boolean;
+  /**
+   * Wall-clock budget for the whole scan (docs/architecture.md §5.2). The
+   * synchronous drain path passes 55s so the server action returns inside the
+   * 60s function limit; the default stays at the 90s scan deadline.
+   */
+  deadlineMs?: number;
 };
 
 export type ScanOutcome = {
@@ -60,8 +66,14 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
   await ensureDb();
   const now = deps?.now ?? (() => Date.now());
   const startedAt = now();
-  const deadline = startedAt + SCAN_DEADLINE_MS;
+  const deadline = startedAt + (deps?.deadlineMs ?? SCAN_DEADLINE_MS);
   const stats: Record<string, unknown> = {};
+  let deadlineHit = false;
+  const outOfTime = () => {
+    const hit = now() >= deadline;
+    if (hit) deadlineHit = true;
+    return hit;
+  };
 
   const loaded = await getScanWithRepo(scanId);
   if (!loaded) throw new Error("scan not found");
@@ -82,7 +94,8 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
     extractClaimsFromFiles(files, symbols, collector);
     const claims = collector.claims;
 
-    stats.partial = collector.outOfTime();
+    deadlineHit = deadlineHit || collector.outOfTime();
+    stats.partial = deadlineHit;
     stats.truncatedSymbols = collector.truncatedSymbols;
     stats.truncatedClaims = collector.truncatedClaims;
 
@@ -93,7 +106,7 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
       statsJson: JSON.stringify(stats),
     });
 
-    if (collector.outOfTime()) {
+    if (outOfTime()) {
       // Deadline hit before diff: persist partial state as finished.
       stats.durationMs = now() - startedAt;
       await updateScan(scanId, { status: "finished", finishedAt: now(), statsJson: JSON.stringify(stats) });
@@ -108,8 +121,14 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
       };
     }
 
-    // Phase diff (LLM slice budgeted by the 30s LLM timeout).
-    const diff = await runDiff(symbols, claims, { llmConfig: deps?.llm, fetchImpl: deps?.fetchImpl });
+    // Phase diff. Skip the LLM pass when the remaining budget cannot cover a
+    // full round trip — the deterministic pass still produces honest drifts
+    // and the scan finishes on time instead of being killed mid-request.
+    const remainingMs = deadline - now();
+    const llmConfig =
+      remainingMs < 35_000 ? null : deps?.llm;
+    if (remainingMs < 35_000) stats.llmSkippedForDeadline = true;
+    const diff = await runDiff(symbols, claims, { llmConfig, fetchImpl: deps?.fetchImpl });
     Object.assign(stats, diff.stats);
     stats.llmModel = deps?.llm?.model ?? process.env.LLM_DIFF_MODEL ?? "meta-llama/llama-3.3-70b-instruct";
 
@@ -140,7 +159,7 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
 
     // Phase PRs (≤5s budget; plan-gated, deduped — docs/pr-engine.md).
     let prsOpened = 0;
-    if (!deps?.skipPrs && below.length < diff.drifts.length) {
+    if (!deps?.skipPrs && !outOfTime() && below.length < diff.drifts.length) {
       const ghFull = await buildGithubForRepo(repo, deps?.fetchImpl);
       const prDrifts = (await listDriftsForScan(scanId)).filter(
         (d) => d.status === "open" && d.confidence >= threshold,
@@ -154,6 +173,7 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
     }
 
     stats.belowThresholdCount = below.length;
+    stats.partial = deadlineHit;
     stats.durationMs = now() - startedAt;
     await updateScan(scanId, { status: "finished", finishedAt: now(), statsJson: JSON.stringify(stats) });
 
