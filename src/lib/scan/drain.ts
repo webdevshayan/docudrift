@@ -2,7 +2,7 @@ import "server-only";
 import { asc, eq } from "drizzle-orm";
 import { getDb, ensureDb } from "@/lib/db/client";
 import { scans } from "@/lib/db/schema";
-import { getRunningScanForRepo, getScanWithRepo } from "@/lib/db/repo";
+import { getRunningScanForRepo, getScanWithRepo, reapStaleScans } from "@/lib/db/repo";
 import { runScan, type ScanDeps, type ScanOutcome } from "@/lib/scan/runner";
 
 /**
@@ -23,7 +23,7 @@ import { runScan, type ScanDeps, type ScanOutcome } from "@/lib/scan/runner";
 /** Budget for the synchronous drain inside a server action (maxDuration 60). */
 export const DRAIN_BUDGET_MS = 55_000;
 /** Minimum remaining budget worth starting another scan for. */
-export const MIN_SLICE_MS = 5_000;
+export const MIN_SLICE_MS = 10_000;
 
 export type DrainDeps = Pick<ScanDeps, "fetchImpl" | "llm">;
 
@@ -56,6 +56,12 @@ export async function drainQueuedScans(opts?: {
 
   const result: DrainResult = { drained: 0, skippedQueued: 0, outcomes: [] };
   const db = getDb();
+
+  // Self-healing first: scans stuck in `running` (e.g. a function killed at
+  // the 60s cap) are reaped to failed per docs/architecture.md §5.2, so the
+  // dashboard never shows a phantom in-flight scan and the user can rescan.
+  await reapStaleScans(now());
+
   const queued = await db
     .select({ id: scans.id, repoId: scans.repoId })
     .from(scans)

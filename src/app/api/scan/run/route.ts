@@ -76,9 +76,11 @@ export async function POST(req: NextRequest) {
   }
   const data = parsed.data as Record<string, unknown>;
 
-  // Drain mode: no scanId/repoId — execute queued scans (heartbeat safety net).
+  // Drain mode: no scanId/repoId — execute queued scans (heartbeat safety
+  // net). Budget stays well under the 55s curl window so the pulse always
+  // gets its 200; at most 2 scans per pulse, backlog clears over pulses.
   if (!("scanId" in data) && !("repoId" in data)) {
-    const result = await drainQueuedScans({ budgetMs: 50_000, maxScans: 3 });
+    const result = await drainQueuedScans({ budgetMs: 45_000, maxScans: 2 });
     return NextResponse.json({ ok: true, drained: result.drained, skippedQueued: result.skippedQueued, results: result.outcomes });
   }
 
