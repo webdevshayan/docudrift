@@ -1,9 +1,6 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // The dashboard/API surface is dynamic (DB + session). Next's static
-  // prerender must never touch the DB at build time.
-  eslint: { ignoreDuringBuilds: true },
   async headers() {
     const securityHeaders = [
       { key: "X-Frame-Options", value: "DENY" },
