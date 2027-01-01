@@ -63,8 +63,15 @@ export function isCronSecretConfigured(): boolean {
   return Boolean(env.CRON_SECRET);
 }
 
+/**
+ * Health-probe + LLM-client agreement (docs/api.md §3): true when EITHER key
+ * name is set. The LLM client composes LLM_API_KEY ?? OPENROUTER_API_KEY (see
+ * the LLM_API_KEY export above), so this must check both — checking only the
+ * raw env value made /api/health report llm:"missing" on deployments that name
+ * the key OPENROUTER_API_KEY while scans ran fine.
+ */
 export function isLlmConfigured(): boolean {
-  return Boolean(env.LLM_API_KEY);
+  return Boolean(env.LLM_API_KEY || env.OPENROUTER_API_KEY);
 }
 
 export function isWebhookConfigured(): boolean {
