@@ -1,6 +1,6 @@
 # Extraction: code symbols and doc claims
 
-The scan pipeline feeds the LLM diff with two structured lists — code symbols and doc claims. Extraction is **AST-lite**: regex + structural heuristics per language. No tree-sitter, no full parser dependency — cheap, dependency-free, and good enough because the diff input is a *list of names*, not an AST.
+The scan pipeline feeds the LLM diff with two structured lists — code symbols and doc claims. Extraction is **AST-lite**: regex + structural heuristics per language. No tree-sitter, no full parser dependency: cheap, dependency-free, and good enough because the diff input is a *list of names*, not an AST.
 
 Shared output types (see docs/data-model.md for persistence):
 
@@ -96,7 +96,7 @@ Per line (and per code fence block, see below):
 3. **Endpoint paths** — markdown links and inline code matching `(GET|POST|PUT|PATCH|DELETE)?\s*/api/[\w\-./:]+` or any path literal starting with `/` inside backticks on a line mentioning HTTP verbs ("POST to `/api/scan/run`"). Also plain `**POST** /api/scan/run` heading patterns. kind `endpoint`.
 4. **CLI invocations** — fenced lines starting with `$`, `>`, `npm run x`, `npx x`, `python -m x`, or `docudrift <cmd>` style invocations; also flags mentioned inline (`` `--port` ``). kind `cli`.
 5. **Behavioral claims** — harder; conservative heuristics that survive regex: sentences in docs containing "must", "requires", "supports", "defaults to", "by default", "only", "never", "always", "no longer", "deprecated". Each such sentence becomes a `behavior` claim (sentence text, trimmed to 200 chars). This is where the LLM earns its keep; the extractor only nominates candidates.
-6. **Code fences** — fenced blocks tagged `bash`/`sh`/`shell` feed the CLI matcher; `ts/js/python` blocks get symbol matching but are *not* treated as code reality — they are claims about usage.
+6. **Code fences** — fenced blocks tagged `bash`/`sh`/`shell` feed the CLI matcher; `ts/js/python` blocks get symbol matching but are *not* treated as code reality; they are claims about usage.
 
 ### 3.1 Claim confidence hints
 

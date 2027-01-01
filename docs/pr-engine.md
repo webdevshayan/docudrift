@@ -52,7 +52,7 @@ Evidence lines cite `(doc_path, doc_line, code_path, code_line)` from the drift 
 
 ## 5. Dedup
 
-Per scan (primary guard): one branch, one PR per scan; the engine refuses to run twice for the same scan id (`scans.status` check + `pr_url` non-null check). Cross-scan guard (cheap, best-effort): before opening, `GET /repos/{o}/{r}/pulls?head={o}:docudrift/fix-drift-<scan-id>&state=open` — if one exists, update nothing, record its URL. Prior-scan guard: if an open `docudrift/*` PR exists whose title matches the same top drift signature (first claim), the new PR is skipped and drifts are recorded as `status='open'` with `stats_json.skippedExistingPR=true` — one live fix-PR per repo at a time.
+Per scan (primary guard): one branch, one PR per scan; the engine refuses to run twice for the same scan id (`scans.status` check + `pr_url` non-null check). Cross-scan guard (cheap, best-effort): before opening, `GET /repos/{o}/{r}/pulls?head={o}:docudrift/fix-drift-<scan-id>&state=open` — if one exists, update nothing, record its URL. Prior-scan guard: if an open `docudrift/*` PR exists whose title matches the same top drift signature (first claim), the new PR is skipped and drifts are recorded as `status='open'` with `stats_json.skippedExistingPR=true`: one live fix-PR per repo at a time.
 
 ## 6. Plan enforcement hook
 

@@ -82,7 +82,7 @@ If the LLM call fails (network, 4xx/5xx, timeout 30s, parse failure), the scan *
 | CLI flag missing | claim kind `cli` flag F, no `cli_flag` symbol F | 0.85 | cli |
 | script missing | claim kind `cli` `npm run S`, no `script` symbol S | 0.9 | cli |
 
-Deterministic drifts get a mechanical proposed_fix (e.g. for env: "Remove the `X` mention from README.md line 42 — no code path reads `X`."). Behavior claims are **not** deterministically drift-able — they are reported in `stats_json` as "N behavioral claims pending LLM review" and skipped.
+Deterministic drifts get a mechanical proposed_fix (e.g. for env: "Remove the `X` mention from README.md line 42 — no code path reads `X`."). Behavior claims are **not** deterministically drift-able; they are reported in `stats_json` as "N behavioral claims pending LLM review" and skipped.
 
 `runner.ts` merges: LLM output wins on overlap (richer prose), deterministic output is kept when the LLM omitted it (LLM omissions are the common failure mode, not hallucinations of *absence*).
 

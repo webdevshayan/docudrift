@@ -1,18 +1,18 @@
 # Case study: our first production scan opened a real PR — against our own repo
 
-Our first production scan ran against `webdevshayan/gork` — an app in our own GitHub account — and ended with a real pull request: [gork#56](https://github.com/webdevshayan/gork/pull/56), 8 documentation files changed. Here's what it found, what it got wrong, and what we fixed because of it.
+Our first production scan ran against `webdevshayan/gork` (an app in our own GitHub account) and ended with a real pull request: [gork#56](https://github.com/webdevshayan/gork/pull/56), 8 documentation files changed. Here's what it found, what it got wrong, and what we fixed because of it.
 
 ## The product
 
-DocuDrift scans your README and docs against the actual code, finds drift, and opens PRs that fix it. Two structured lists — code symbols (routes, env reads, tables, CLI flags) and doc claims — are diffed; fixes above your threshold land as labeled PRs on a `docudrift/*` branch. DocuDrift never auto-merges.
+DocuDrift scans your README and docs against the actual code, finds drift, and opens PRs that fix it. Two structured lists, code symbols (routes, env reads, tables, CLI flags) and doc claims, are diffed; fixes above your threshold land as labeled PRs on a `docudrift/*` branch. DocuDrift never auto-merges.
 
 ## Extraction: lists, not files
 
-Extractors are AST-lite — regex plus structural heuristics, no tree-sitter. Caps bound everything: ≤50 MB tarball, ≤2000 files, ≤3000 symbols, ≤2000 claims, ≤60 KB LLM payload, 90 s scan deadline. Raw file contents never leave the worker or reach the LLM — the diff sees names, paths, line numbers only.
+Extractors are AST-lite — regex plus structural heuristics, no tree-sitter. Caps bound everything: ≤50 MB tarball, ≤2000 files, ≤3000 symbols, ≤2000 claims, ≤60 KB LLM payload, 90 s scan deadline. Raw file contents never leave the worker or reach the LLM; the diff sees names, paths, line numbers only.
 
 ## The deterministic 6-rule backbone
 
-Six exact-match rules run on every scan at zero cost: env documented but never read, endpoint without a route, endpoint with the wrong verb, symbol missing, CLI flag missing, npm script missing — each at 0.8–0.9 confidence. The LLM pass only *extends* this with judgment calls; on parse failure or timeout the deterministic result stands alone. The LLM can add drifts — it never gates them.
+Six exact-match rules run on every scan at zero cost: env documented but never read, endpoint without a route, endpoint with the wrong verb, symbol missing, CLI flag missing, npm script missing — each at 0.8–0.9 confidence. The LLM pass only *extends* this with judgment calls; on parse failure or timeout the deterministic result stands alone. The LLM can add drifts; it never gates them.
 
 ## The gork scan: what worked, what didn't
 
@@ -22,7 +22,7 @@ The honest problem: precision. The bare-caps env matcher read prose words like `
 
 ## Adversarial pass: three real findings
 
-An adversarial pass ran ~30 attack scenarios and found three exploitable issues, all fixed with tests: the webhook push path peeked the scan quota without consuming it — now `consumeRate`; a concurrent-drain race let two workers run one repo — now an atomic `claimScanForRun`; and proposed fixes were secret-stripped but not sanitized before being committed into doc files — now `sanitizeFixForDocs`. A fourth fix binds accounts to the (email, GitHub login) pair at sign-in.
+An adversarial pass ran ~30 attack scenarios and found three exploitable issues, all fixed with tests: the webhook push path peeked the scan quota without consuming it, now `consumeRate`; a concurrent-drain race let two workers run one repo, now an atomic `claimScanForRun`; and proposed fixes were secret-stripped but not sanitized before being committed into doc files, now `sanitizeFixForDocs`. A fourth fix binds accounts to the (email, GitHub login) pair at sign-in.
 
 ## Measured performance
 

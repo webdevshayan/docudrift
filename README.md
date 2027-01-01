@@ -2,7 +2,7 @@
 
 DocuDrift — finds documentation drift and opens PRs that fix it.
 
-Docs rot. Code moves, READMEs don't. DocuDrift scans a repository's documentation (README.md, docs/**/*.md) against the actual code, finds the places where docs claim things the code no longer does — env vars that are never read, endpoints that don't exist, symbols that were renamed, CLI flags that vanished — and opens PRs with the fixes. High-confidence only (≥0.7 by default), never auto-merged, full drift history per repo in a dashboard.
+Docs rot. Code moves, READMEs don't. DocuDrift scans a repository's documentation (README.md, docs/**/*.md) against the actual code, finds the places where docs claim things the code no longer does — env vars that are never read, endpoints that don't exist, symbols that were renamed, CLI flags that vanished, and opens PRs with the fixes. High-confidence only (≥0.7 by default), never auto-merged, full drift history per repo in a dashboard.
 
 ## How it works
 
