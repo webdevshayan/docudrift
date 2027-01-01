@@ -3,7 +3,7 @@ import { isWebhookConfigured, requireEnv } from "@/lib/config/env";
 import { verifyWebhook } from "@/lib/github/webhook";
 import { ensureDb, getClient } from "@/lib/db/client";
 import { getRepoByFullName, setInstallId, setRepoStatusDisabled, getRunningScanForRepo, insertScan } from "@/lib/db/repo";
-import { peekRate } from "@/lib/security/ratelimit";
+import { consumeRate } from "@/lib/security/ratelimit";
 
 export const dynamic = "force-dynamic";
 
@@ -35,14 +35,26 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: result.code, message: result.message }, { status });
   }
 
+  // Burst brake (docs/security.md §6): 60 verified deliveries/min per source
+  // IP. Applied AFTER HMAC verification so unsigned floods can never fill the
+  // bucket of GitHub's real source IPs — only authenticated traffic counts.
+  await ensureDb();
+  const sourceIp =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown";
+  const burst = await consumeRate(getClient(), `wh:${sourceIp}`, Date.now());
+  if (!burst.allowed) {
+    return NextResponse.json(
+      { ok: false, error: "rate_limited", message: `Webhook burst limit reached (${burst.limit}/min). Resets at ${new Date(burst.resetAt).toISOString()}.` },
+      { status: 429 },
+    );
+  }
+
   let payload: Record<string, unknown>;
   try {
     payload = JSON.parse(rawBody.toString("utf8")) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ ok: false, error: "invalid_input", message: "invalid payload" }, { status: 400 });
   }
-
-  await ensureDb();
 
   if (result.event === "push") {
     const repository = payload.repository as { full_name?: string } | undefined;
@@ -53,7 +65,10 @@ export async function POST(req: NextRequest) {
     if (!repoRow) return NextResponse.json({ ok: true }); // not watching this repo
     const running = await getRunningScanForRepo(repoRow.id);
     if (running) return NextResponse.json({ ok: true });
-    const rate = await peekRate(getClient(), `scan:${repoRow.id}`, Date.now(), repoRow.plan);
+    // Consume (not peek) the scan quota — a peek-only check never increments
+    // the counter, so repeated pushes could enqueue unlimited scans past the
+    // daily cap (docs/security.md §6). The 10/day budget belongs to enqueues.
+    const rate = await consumeRate(getClient(), `scan:${repoRow.id}`, Date.now(), { plan: repoRow.plan });
     if (!rate.allowed) {
       // silently no-op on limit with 202 (docs/api.md)
       return NextResponse.json({ ok: true, skipped: "rate_limited" }, { status: 202 });
