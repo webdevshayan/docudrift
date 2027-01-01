@@ -219,6 +219,17 @@ describe("PR engine (docs/pr-engine.md)", () => {
     expect(mock.calls.every((c) => !c.path.includes(".."))).toBe(true);
   });
 
+  it("deadline hit mid-batch stops the PR phase — remaining drifts stay open (docs §7)", async () => {
+    const result = await runPrEngine(deps(mock.fetchLike, { deadline: Date.now() - 1 }), [
+      drift({ id: "D1", docPath: "README.md" }),
+      drift({ id: "D2", docPath: "docs/api.md" }),
+    ]);
+    expect(result.opened).toBe(false);
+    expect(result.appliedDriftIds).toHaveLength(0);
+    // not a single write happened
+    expect(mock.calls.filter((c) => c.method === "POST" || c.method === "PUT")).toHaveLength(0);
+  });
+
   it("all GitHub calls stay pinned to api.github.com (SSRF invariant)", async () => {
     await runPrEngine(deps(mock.fetchLike), [drift({})]);
     expect(mock.calls.length).toBeGreaterThan(0);

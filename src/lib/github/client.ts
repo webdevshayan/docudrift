@@ -66,6 +66,9 @@ export function createGithubClient(opts: { token: string; fetchImpl?: FetchLike 
       headers,
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       redirect: "follow",
+      // Every call must be bounded — a hung GitHub call would otherwise keep
+      // the scan function alive past its deadline (production fixer round).
+      signal: AbortSignal.timeout(10_000),
     });
     if (init?.raw) return { status: res.status, data: res as unknown as T, headers: res.headers };
     const text = await res.text();
@@ -114,6 +117,7 @@ export function createGithubClient(opts: { token: string; fetchImpl?: FetchLike 
       return fetchImpl(`${GITHUB_API_BASE}/repos/${owner}/${name}/tarball/${safeRef}`, {
         headers: { Authorization: `Bearer ${opts.token}`, Accept: "application/vnd.github+json" },
         redirect: "follow",
+        signal: AbortSignal.timeout(30_000),
       });
     },
 

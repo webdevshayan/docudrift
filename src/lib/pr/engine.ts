@@ -27,6 +27,13 @@ export type PrEngineDeps = {
   /** Injected quota gate (rate_limits-backed); default: always allowed. */
   assertPrQuota?: PrQuotaChecker;
   plan?: string;
+  /**
+   * Wall-clock deadline (epoch ms) for the whole PR phase — checked before
+   * each file commit so a large batch cannot hold the request past the
+   * function cap; drifts without a PR keep status='open' (docs/pr-engine.md §7).
+   */
+  deadline?: number;
+  now?: () => number;
 };
 
 export type PrEngineResult = {
@@ -108,6 +115,10 @@ export async function runPrEngine(deps: PrEngineDeps, drifts: Drift[]): Promise<
   }
   if (usable.length === 0) return result;
 
+  // Deadline gate before ANY write (branch creation is the first write).
+  const now = deps.now ?? (() => Date.now());
+  if (deps.deadline !== undefined && now() >= deps.deadline) return result;
+
   // Branch creation off the default branch (docs §2), retry names on collision.
   let branch = headBranch;
   let created = false;
@@ -140,7 +151,8 @@ export async function runPrEngine(deps: PrEngineDeps, drifts: Drift[]): Promise<
   const committedPaths: string[] = [];
   let stale = 0;
   for (const [path, pathDrifts] of byPath) {
-    const appliedForFile = await commitFileFixes(gh, owner, repo, path, branch, scanId, pathDrifts);
+    if (deps.deadline !== undefined && now() >= deps.deadline) break; // remaining drifts stay open
+    const appliedForFile = await commitFileFixes(gh, owner, repo, path, branch, scanId, pathDrifts, deps.deadline, now);
     applied.push(...appliedForFile.applied);
     if (appliedForFile.stale) stale += 1;
     else committedPaths.push(path);
@@ -180,11 +192,14 @@ async function commitFileFixes(
   branch: string,
   scanId: string,
   fileDrifts: Drift[],
+  deadline?: number,
+  now: () => number = () => Date.now(),
 ): Promise<{ applied: string[]; stale: boolean }> {
   const applied: string[] = [];
   let stale = false;
   let attempt = 0;
   for (; attempt < 2; attempt++) {
+    if (deadline !== undefined && now() >= deadline) return { applied, stale };
     const get = await gh.getContents(owner, repo, path, branch);
     if (get.status === 404) {
       // doc file deleted since scan (docs §7) — drop drifts from the batch
@@ -204,6 +219,7 @@ async function commitFileFixes(
       appliedNow.push(d.id);
     }
     if (updated === current) return { applied, stale };
+    if (deadline !== undefined && now() >= deadline) return { applied, stale };
     const put = await gh.putContents(owner, repo, path, {
       message: `docudrift: fix ${sorted.length} documentation drifts (scan ${scanId})`,
       content: Buffer.from(updated, "utf8").toString("base64"),

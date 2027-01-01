@@ -15,6 +15,8 @@ const schema = z.object({
   DATABASE_AUTH_TOKEN: z.string().min(1).optional(),
   LLM_BASE_URL: z.string().url().optional(),
   LLM_API_KEY: z.string().min(1).optional(),
+  // Production deployments may name the key OPENROUTER_API_KEY directly.
+  OPENROUTER_API_KEY: z.string().min(1).optional(),
   LLM_DIFF_MODEL: z.string().min(1).optional(),
   SESSION_SECRET: z.string().min(16).optional(),
   CRON_SECRET: z.string().min(8).optional(),
@@ -41,7 +43,7 @@ export const DATABASE_DEGRADED: boolean = env.DATABASE_URL === undefined;
 export const DATABASE_AUTH_TOKEN: string | undefined = env.DATABASE_AUTH_TOKEN;
 
 export const LLM_BASE_URL = env.LLM_BASE_URL ?? "https://openrouter.ai/api/v1";
-export const LLM_API_KEY = env.LLM_API_KEY;
+export const LLM_API_KEY = env.LLM_API_KEY ?? env.OPENROUTER_API_KEY;
 export const LLM_DIFF_MODEL = env.LLM_DIFF_MODEL ?? "meta-llama/llama-3.3-70b-instruct";
 export const SESSION_SECRET = env.SESSION_SECRET;
 export const CRON_SECRET = env.CRON_SECRET;

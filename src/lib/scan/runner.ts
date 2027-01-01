@@ -164,7 +164,7 @@ export async function runScan(scanId: string, deps?: ScanDeps): Promise<ScanOutc
       const prDrifts = (await listDriftsForScan(scanId)).filter(
         (d) => d.status === "open" && d.confidence >= threshold,
       );
-      const prResult = await openPrsForScan(ghFull, repo, scanId, prDrifts);
+      const prResult = await openPrsForScan(ghFull, repo, scanId, prDrifts, deadline, now);
       prsOpened = prResult.opened ? 1 : 0;
       stats.prsOpened = prsOpened;
       stats.staleDrifts = prResult.staleDrifts;
@@ -207,6 +207,8 @@ async function openPrsForScan(
   repo: Repo,
   scanId: string,
   prDrifts: Awaited<ReturnType<typeof listDriftsForScan>>,
+  deadline: number,
+  now: () => number,
 ): Promise<PrEngineResult> {
   const plan = repo.plan ?? "free";
 
@@ -224,6 +226,8 @@ async function openPrsForScan(
       scanId,
       plan,
       assertPrQuota: consume,
+      deadline,
+      now,
     },
     prDrifts,
   );
