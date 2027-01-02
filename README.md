@@ -59,6 +59,10 @@ Never commit real values — `.gitignore` blocks `.env*`, `data/`, `.secrets/`, 
 - [API & pages](docs/api.md) — routes, server actions, error envelope
 - [Release plan](docs/release-plan.md) — v0.1.0 → v0.6.0 with acceptance criteria
 
+## Behind the code
+
+This project is built AI-assisted, and the git history shows it: some commits were written by coding agents working from a task plan, and the issue tracker mixes agent-opened plan items with human review findings. What stays human: the direction, the tradeoffs, and the sign-off on what ships.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
