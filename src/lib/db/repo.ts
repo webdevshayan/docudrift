@@ -48,25 +48,65 @@ export async function upsertAccountByEmail(input: { email: string; ghLogin: stri
 
 export type RepoWithStats = Repo & { lastScan: Scan | null; openDrifts: number };
 
+/**
+ * One statement for the whole dashboard listing: repos LEFT JOINed with (a)
+ * each repo's latest scan (correlated ORDER BY … LIMIT 1 subquery, served by
+ * idx_scans_repo_started) and (b) grouped open-drift counts. Raw SQL because
+ * Drizzle can't express the two independent aggregates in a single typed
+ * query — this keeps it at O(1) round-trips instead of 1 + 2N (see
+ * test/integration/list-repos-n-plus-one.test.ts).
+ */
 export async function listReposForOwner(accountId: string): Promise<RepoWithStats[]> {
-  const db = getDb();
-  const rows = await db.select().from(repos).where(eq(repos.ownerAccountId, accountId)).orderBy(desc(repos.installedAt));
-  const out: RepoWithStats[] = [];
-  for (const repo of rows) {
-    const scanRows = await db
-      .select()
-      .from(scans)
-      .where(eq(scans.repoId, repo.id))
-      .orderBy(desc(scans.startedAt))
-      .limit(1);
-    const driftRows = await db
-      .select({ scanId: drifts.scanId, status: drifts.status, id: drifts.id })
-      .from(drifts)
-      .innerJoin(scans, eq(drifts.scanId, scans.id))
-      .where(and(eq(scans.repoId, repo.id), eq(drifts.status, "open")));
-    out.push({ ...repo, lastScan: scanRows[0] ?? null, openDrifts: driftRows.length });
-  }
-  return out;
+  const client = getClient();
+  const res = await client.execute({
+    sql: `SELECT r.id, r.owner_account_id, r.gh_owner, r.gh_name, r.default_branch,
+                 r.installed_at, r.plan, r.status,
+                 ls.id AS ls_id, ls.repo_id AS ls_repo_id, ls.started_at AS ls_started_at,
+                 ls.finished_at AS ls_finished_at, ls.status AS ls_status,
+                 ls.symbols_count AS ls_symbols_count, ls.claims_count AS ls_claims_count,
+                 ls.stats_json AS ls_stats_json,
+                 COALESCE(dc.open_drifts, 0) AS open_drifts
+          FROM repos r
+          LEFT JOIN scans ls ON ls.id = (
+            SELECT s.id FROM scans s WHERE s.repo_id = r.id
+            ORDER BY s.started_at DESC LIMIT 1
+          )
+          LEFT JOIN (
+            SELECT sc.repo_id AS repo_id, COUNT(*) AS open_drifts
+            FROM drifts d INNER JOIN scans sc ON d.scan_id = sc.id
+            WHERE d.status = 'open'
+            GROUP BY sc.repo_id
+          ) dc ON dc.repo_id = r.id
+          WHERE r.owner_account_id = ?
+          ORDER BY r.installed_at DESC`,
+    args: [accountId],
+  });
+  return res.rows.map((row) => {
+    const repo: Repo = {
+      id: String(row.id),
+      ownerAccountId: String(row.owner_account_id),
+      ghOwner: String(row.gh_owner),
+      ghName: String(row.gh_name),
+      defaultBranch: String(row.default_branch),
+      installedAt: Number(row.installed_at),
+      plan: String(row.plan),
+      status: String(row.status),
+    };
+    const lastScan: Scan | null =
+      row.ls_id === null
+        ? null
+        : {
+            id: String(row.ls_id),
+            repoId: String(row.ls_repo_id),
+            startedAt: Number(row.ls_started_at),
+            finishedAt: row.ls_finished_at === null ? null : Number(row.ls_finished_at),
+            status: String(row.ls_status),
+            symbolsCount: Number(row.ls_symbols_count),
+            claimsCount: Number(row.ls_claims_count),
+            statsJson: String(row.ls_stats_json),
+          };
+    return { ...repo, lastScan, openDrifts: Number(row.open_drifts) };
+  });
 }
 
 /** Owner-scoped repo fetch — foreign ids return null (404 upstream). */
